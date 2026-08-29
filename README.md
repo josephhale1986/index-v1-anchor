@@ -34,7 +34,7 @@ See [`docs/SPEC.md`](docs/SPEC.md) for the complete reference model.
 
 ## Development program ID
 
-`CQWjRWL94yreqAr8jfxr6WTHCZ8msTTFDicz5hR6HdUn`
+`8mSjV5x4ExpnCSckLs7JbmkDgenApH8Z6NE6KfotkrFk`
 
 This is only a development placeholder. Replace it with the keypair-derived program ID before deployment.
 

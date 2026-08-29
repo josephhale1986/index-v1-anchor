@@ -6,14 +6,18 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-index_core = "CQWjRWL94yreqAr8jfxr6WTHCZ8msTTFDicz5hR6HdUn"
+index_core = "8mSjV5x4ExpnCSckLs7JbmkDgenApH8Z6NE6KfotkrFk"
 
 [programs.devnet]
-index_core = "CQWjRWL94yreqAr8jfxr6WTHCZ8msTTFDicz5hR6HdUn"
+index_core = "8mSjV5x4ExpnCSckLs7JbmkDgenApH8Z6NE6KfotkrFk"
 
 [provider]
 cluster = "Localnet"
 wallet = "~/.config/solana/id.json"
 
+[test.validator]
+rpc_port = 18899
+
 [scripts]
 simulate = "python3 tools/simulate.py"
+test = "npm test"

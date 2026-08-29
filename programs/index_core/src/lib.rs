@@ -1,7 +1,7 @@
 use anchor_lang::prelude::*;
 use anchor_spl::token::{self, Burn, Mint, MintTo, Token, TokenAccount, TransferChecked};
 
-declare_id!("CQWjRWL94yreqAr8jfxr6WTHCZ8msTTFDicz5hR6HdUn");
+declare_id!("8mSjV5x4ExpnCSckLs7JbmkDgenApH8Z6NE6KfotkrFk");
 
 const INDEX_DECIMALS: u8 = 6;
 const JITOSOL_WEIGHT_PARTS: u16 = 50;
@@ -49,9 +49,15 @@ pub mod index_core {
         hail_amount: u64,
         initial_index_supply: u64,
     ) -> Result<()> {
-        require!(!ctx.accounts.config.genesis_finalized, IndexError::GenesisAlreadyFinalized);
+        require!(
+            !ctx.accounts.config.genesis_finalized,
+            IndexError::GenesisAlreadyFinalized
+        );
         require!(!ctx.accounts.config.mint_paused, IndexError::MintPaused);
-        require!(ctx.accounts.index_mint.supply == 0, IndexError::GenesisSupplyAlreadyExists);
+        require!(
+            ctx.accounts.index_mint.supply == 0,
+            IndexError::GenesisSupplyAlreadyExists
+        );
         require!(jitosol_amount > 0, IndexError::ZeroAmount);
         require!(https_amount > 0, IndexError::ZeroAmount);
         require!(hail_amount > 0, IndexError::ZeroAmount);
@@ -101,17 +107,28 @@ pub mod index_core {
 
     /// Irreversibly closes the special genesis path.
     pub fn finalize_genesis(ctx: Context<AdminConfig>) -> Result<()> {
-        require!(!ctx.accounts.config.genesis_finalized, IndexError::GenesisAlreadyFinalized);
-        require!(ctx.accounts.index_mint.supply > 0, IndexError::GenesisNotFunded);
+        require!(
+            !ctx.accounts.config.genesis_finalized,
+            IndexError::GenesisAlreadyFinalized
+        );
+        require!(
+            ctx.accounts.index_mint.supply > 0,
+            IndexError::GenesisNotFunded
+        );
         ctx.accounts.config.genesis_finalized = true;
-        emit!(GenesisFinalized { supply: ctx.accounts.index_mint.supply });
+        emit!(GenesisFinalized {
+            supply: ctx.accounts.index_mint.supply
+        });
         Ok(())
     }
 
     /// Mints new INDEX only after depositing the current pro-rata quantities already
     /// represented by the vault. No market price or oracle is required for solvency.
     pub fn mint_in_kind(ctx: Context<MintInKind>, requested_index_amount: u64) -> Result<()> {
-        require!(ctx.accounts.config.genesis_finalized, IndexError::GenesisNotFinalized);
+        require!(
+            ctx.accounts.config.genesis_finalized,
+            IndexError::GenesisNotFinalized
+        );
         require!(!ctx.accounts.config.mint_paused, IndexError::MintPaused);
         require!(requested_index_amount > 0, IndexError::ZeroAmount);
 
@@ -184,7 +201,10 @@ pub mod index_core {
     /// Burns INDEX and releases the same fraction of every backing vault.
     /// Redemption intentionally remains available even when minting is paused.
     pub fn redeem_in_kind(ctx: Context<RedeemInKind>, index_amount: u64) -> Result<()> {
-        require!(ctx.accounts.config.genesis_finalized, IndexError::GenesisNotFinalized);
+        require!(
+            ctx.accounts.config.genesis_finalized,
+            IndexError::GenesisNotFinalized
+        );
         require!(index_amount > 0, IndexError::ZeroAmount);
 
         let supply = ctx.accounts.index_mint.supply;
@@ -267,7 +287,7 @@ pub struct InitializeIndex<'info> {
         seeds = [b"config"],
         bump
     )]
-    pub config: Account<'info, IndexConfig>,
+    pub config: Box<Account<'info, IndexConfig>>,
 
     #[account(
         init,
@@ -279,7 +299,14 @@ pub struct InitializeIndex<'info> {
     )]
     pub index_mint: Account<'info, Mint>,
 
+    #[account(
+        constraint = jitosol_mint.key() != https_mint.key() @ IndexError::DuplicateConstituentMint,
+        constraint = jitosol_mint.key() != hail_mint.key() @ IndexError::DuplicateConstituentMint,
+    )]
     pub jitosol_mint: Account<'info, Mint>,
+    #[account(
+        constraint = https_mint.key() != hail_mint.key() @ IndexError::DuplicateConstituentMint,
+    )]
     pub https_mint: Account<'info, Mint>,
     pub hail_mint: Account<'info, Mint>,
 
@@ -332,23 +359,23 @@ pub struct GenesisDeposit<'info> {
         has_one = https_mint,
         has_one = hail_mint,
     )]
-    pub config: Account<'info, IndexConfig>,
+    pub config: Box<Account<'info, IndexConfig>>,
 
     #[account(mut, seeds = [b"index-mint"], bump = config.index_mint_bump)]
-    pub index_mint: Account<'info, Mint>,
+    pub index_mint: Box<Account<'info, Mint>>,
 
-    pub jitosol_mint: Account<'info, Mint>,
-    pub https_mint: Account<'info, Mint>,
-    pub hail_mint: Account<'info, Mint>,
+    pub jitosol_mint: Box<Account<'info, Mint>>,
+    pub https_mint: Box<Account<'info, Mint>>,
+    pub hail_mint: Box<Account<'info, Mint>>,
 
     #[account(mut, token::mint = jitosol_mint, token::authority = admin)]
-    pub admin_jitosol: Account<'info, TokenAccount>,
+    pub admin_jitosol: Box<Account<'info, TokenAccount>>,
     #[account(mut, token::mint = https_mint, token::authority = admin)]
-    pub admin_https: Account<'info, TokenAccount>,
+    pub admin_https: Box<Account<'info, TokenAccount>>,
     #[account(mut, token::mint = hail_mint, token::authority = admin)]
-    pub admin_hail: Account<'info, TokenAccount>,
+    pub admin_hail: Box<Account<'info, TokenAccount>>,
     #[account(mut, token::mint = index_mint, token::authority = admin)]
-    pub admin_index: Account<'info, TokenAccount>,
+    pub admin_index: Box<Account<'info, TokenAccount>>,
 
     #[account(
         mut,
@@ -357,7 +384,7 @@ pub struct GenesisDeposit<'info> {
         token::mint = jitosol_mint,
         token::authority = vault_jitosol,
     )]
-    pub vault_jitosol: Account<'info, TokenAccount>,
+    pub vault_jitosol: Box<Account<'info, TokenAccount>>,
     #[account(
         mut,
         seeds = [b"vault-https", config.key().as_ref()],
@@ -365,7 +392,7 @@ pub struct GenesisDeposit<'info> {
         token::mint = https_mint,
         token::authority = vault_https,
     )]
-    pub vault_https: Account<'info, TokenAccount>,
+    pub vault_https: Box<Account<'info, TokenAccount>>,
     #[account(
         mut,
         seeds = [b"vault-hail", config.key().as_ref()],
@@ -373,7 +400,7 @@ pub struct GenesisDeposit<'info> {
         token::mint = hail_mint,
         token::authority = vault_hail,
     )]
-    pub vault_hail: Account<'info, TokenAccount>,
+    pub vault_hail: Box<Account<'info, TokenAccount>>,
 
     pub token_program: Program<'info, Token>,
 }
@@ -406,22 +433,22 @@ pub struct MintInKind<'info> {
         has_one = https_mint,
         has_one = hail_mint,
     )]
-    pub config: Account<'info, IndexConfig>,
+    pub config: Box<Account<'info, IndexConfig>>,
 
     #[account(mut, seeds = [b"index-mint"], bump = config.index_mint_bump)]
-    pub index_mint: Account<'info, Mint>,
-    pub jitosol_mint: Account<'info, Mint>,
-    pub https_mint: Account<'info, Mint>,
-    pub hail_mint: Account<'info, Mint>,
+    pub index_mint: Box<Account<'info, Mint>>,
+    pub jitosol_mint: Box<Account<'info, Mint>>,
+    pub https_mint: Box<Account<'info, Mint>>,
+    pub hail_mint: Box<Account<'info, Mint>>,
 
     #[account(mut, token::mint = jitosol_mint, token::authority = user)]
-    pub user_jitosol: Account<'info, TokenAccount>,
+    pub user_jitosol: Box<Account<'info, TokenAccount>>,
     #[account(mut, token::mint = https_mint, token::authority = user)]
-    pub user_https: Account<'info, TokenAccount>,
+    pub user_https: Box<Account<'info, TokenAccount>>,
     #[account(mut, token::mint = hail_mint, token::authority = user)]
-    pub user_hail: Account<'info, TokenAccount>,
+    pub user_hail: Box<Account<'info, TokenAccount>>,
     #[account(mut, token::mint = index_mint, token::authority = user)]
-    pub user_index: Account<'info, TokenAccount>,
+    pub user_index: Box<Account<'info, TokenAccount>>,
 
     #[account(
         mut,
@@ -430,7 +457,7 @@ pub struct MintInKind<'info> {
         token::mint = jitosol_mint,
         token::authority = vault_jitosol,
     )]
-    pub vault_jitosol: Account<'info, TokenAccount>,
+    pub vault_jitosol: Box<Account<'info, TokenAccount>>,
     #[account(
         mut,
         seeds = [b"vault-https", config.key().as_ref()],
@@ -438,7 +465,7 @@ pub struct MintInKind<'info> {
         token::mint = https_mint,
         token::authority = vault_https,
     )]
-    pub vault_https: Account<'info, TokenAccount>,
+    pub vault_https: Box<Account<'info, TokenAccount>>,
     #[account(
         mut,
         seeds = [b"vault-hail", config.key().as_ref()],
@@ -446,7 +473,7 @@ pub struct MintInKind<'info> {
         token::mint = hail_mint,
         token::authority = vault_hail,
     )]
-    pub vault_hail: Account<'info, TokenAccount>,
+    pub vault_hail: Box<Account<'info, TokenAccount>>,
 
     pub token_program: Program<'info, Token>,
 }
@@ -464,22 +491,22 @@ pub struct RedeemInKind<'info> {
         has_one = https_mint,
         has_one = hail_mint,
     )]
-    pub config: Account<'info, IndexConfig>,
+    pub config: Box<Account<'info, IndexConfig>>,
 
     #[account(mut, seeds = [b"index-mint"], bump = config.index_mint_bump)]
-    pub index_mint: Account<'info, Mint>,
-    pub jitosol_mint: Account<'info, Mint>,
-    pub https_mint: Account<'info, Mint>,
-    pub hail_mint: Account<'info, Mint>,
+    pub index_mint: Box<Account<'info, Mint>>,
+    pub jitosol_mint: Box<Account<'info, Mint>>,
+    pub https_mint: Box<Account<'info, Mint>>,
+    pub hail_mint: Box<Account<'info, Mint>>,
 
     #[account(mut, token::mint = index_mint, token::authority = user)]
-    pub user_index: Account<'info, TokenAccount>,
+    pub user_index: Box<Account<'info, TokenAccount>>,
     #[account(mut, token::mint = jitosol_mint, token::authority = user)]
-    pub user_jitosol: Account<'info, TokenAccount>,
+    pub user_jitosol: Box<Account<'info, TokenAccount>>,
     #[account(mut, token::mint = https_mint, token::authority = user)]
-    pub user_https: Account<'info, TokenAccount>,
+    pub user_https: Box<Account<'info, TokenAccount>>,
     #[account(mut, token::mint = hail_mint, token::authority = user)]
-    pub user_hail: Account<'info, TokenAccount>,
+    pub user_hail: Box<Account<'info, TokenAccount>>,
 
     #[account(
         mut,
@@ -488,7 +515,7 @@ pub struct RedeemInKind<'info> {
         token::mint = jitosol_mint,
         token::authority = vault_jitosol,
     )]
-    pub vault_jitosol: Account<'info, TokenAccount>,
+    pub vault_jitosol: Box<Account<'info, TokenAccount>>,
     #[account(
         mut,
         seeds = [b"vault-https", config.key().as_ref()],
@@ -496,7 +523,7 @@ pub struct RedeemInKind<'info> {
         token::mint = https_mint,
         token::authority = vault_https,
     )]
-    pub vault_https: Account<'info, TokenAccount>,
+    pub vault_https: Box<Account<'info, TokenAccount>>,
     #[account(
         mut,
         seeds = [b"vault-hail", config.key().as_ref()],
@@ -504,7 +531,7 @@ pub struct RedeemInKind<'info> {
         token::mint = hail_mint,
         token::authority = vault_hail,
     )]
-    pub vault_hail: Account<'info, TokenAccount>,
+    pub vault_hail: Box<Account<'info, TokenAccount>>,
 
     pub token_program: Program<'info, Token>,
 }
@@ -678,6 +705,8 @@ pub enum IndexError {
     MathOverflow,
     #[msg("Division by zero")]
     DivisionByZero,
+    #[msg("Constituent mint accounts must be distinct")]
+    DuplicateConstituentMint,
 }
 
 #[cfg(test)]
@@ -698,6 +727,72 @@ mod tests {
 
     #[test]
     fn full_redemption_returns_full_vault() {
-        assert_eq!(mul_div_floor(1_000_000, 987_654_321, 1_000_000).unwrap(), 987_654_321);
+        assert_eq!(
+            mul_div_floor(1_000_000, 987_654_321, 1_000_000).unwrap(),
+            987_654_321
+        );
+    }
+
+    #[test]
+    fn near_limit_math_is_checked_without_wrapping() {
+        assert_eq!(
+            mul_div_floor(u64::MAX, u64::MAX, u64::MAX).unwrap(),
+            u64::MAX
+        );
+        assert_eq!(
+            mul_div_ceil(u64::MAX, u64::MAX, u64::MAX).unwrap(),
+            u64::MAX
+        );
+        assert!(mul_div_floor(u64::MAX, u64::MAX, 1).is_err());
+        assert!(mul_div_ceil(u64::MAX, u64::MAX, 1).is_err());
+        assert!(mul_div_floor(1, 1, 0).is_err());
+        assert!(mul_div_ceil(1, 1, 0).is_err());
+    }
+
+    #[test]
+    fn rounding_properties_hold_across_many_inputs() {
+        for a in 1_u64..=128 {
+            for b in 1_u64..=128 {
+                for denominator in 1_u64..=64 {
+                    let floor = mul_div_floor(a, b, denominator).unwrap() as u128;
+                    let ceil = mul_div_ceil(a, b, denominator).unwrap() as u128;
+                    let numerator = (a as u128) * (b as u128);
+                    let denominator = denominator as u128;
+
+                    assert!(floor * denominator <= numerator);
+                    assert!(ceil * denominator >= numerator);
+                    assert!(ceil - floor <= 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mint_rounding_never_dilutes_existing_claim() {
+        for supply in 1_u64..=64 {
+            for vault_balance in 1_u64..=64 {
+                for requested in 1_u64..=64 {
+                    let required = mul_div_ceil(requested, vault_balance, supply).unwrap();
+                    let post_balance = vault_balance as u128 + required as u128;
+                    let post_supply = supply as u128 + requested as u128;
+                    assert!(post_balance * supply as u128 >= vault_balance as u128 * post_supply);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mint_then_redeem_residue_never_favors_minter() {
+        for supply in 1_u64..=64 {
+            for vault_balance in 1_u64..=64 {
+                for requested in 1_u64..=64 {
+                    let required = mul_div_ceil(requested, vault_balance, supply).unwrap();
+                    let post_balance = vault_balance.checked_add(required).unwrap();
+                    let post_supply = supply.checked_add(requested).unwrap();
+                    let redeemed = mul_div_floor(requested, post_balance, post_supply).unwrap();
+                    assert!(redeemed <= required);
+                }
+            }
+        }
     }
 }
