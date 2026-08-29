@@ -7,17 +7,22 @@ skip-lint = false
 
 [programs.localnet]
 index_core = "8mSjV5x4ExpnCSckLs7JbmkDgenApH8Z6NE6KfotkrFk"
+retail_router = "6Jj9Z2madU27MEi3rxt9kbHWLnmk66u6rkQwqpR3nhgU"
+mock_adapter = "F7xt3Vs8yNWqAxbpn4MysZFzHSb1jZSQxhi1gEcdfMLm"
 
 [programs.devnet]
 index_core = "8mSjV5x4ExpnCSckLs7JbmkDgenApH8Z6NE6KfotkrFk"
+retail_router = "6Jj9Z2madU27MEi3rxt9kbHWLnmk66u6rkQwqpR3nhgU"
+mock_adapter = "F7xt3Vs8yNWqAxbpn4MysZFzHSb1jZSQxhi1gEcdfMLm"
 
 [provider]
 cluster = "Localnet"
 wallet = "~/.config/solana/id.json"
 
 [test.validator]
-rpc_port = 18899
+rpc_port = 18901
 
 [scripts]
 simulate = "python3 tools/simulate.py"
-test = "npm test"
+test = "npm run test:phase2"
+test-v1 = "npm run test:v1"

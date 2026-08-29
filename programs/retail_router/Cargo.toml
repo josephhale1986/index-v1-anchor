@@ -1,0 +1,22 @@
+[package]
+name = "retail-router"
+version = "0.1.0"
+description = "Atomic USDC retail acquisition router for INDEX V1"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "retail_router"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build", "index-core/idl-build"]
+
+[dependencies]
+anchor-lang = "=1.1.2"
+anchor-spl = "=1.1.2"
+index-core = { path = "../index_core", features = ["cpi"] }

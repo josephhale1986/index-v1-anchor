@@ -2,7 +2,9 @@
   "name": "index-v1-core-tests",
   "private": true,
   "scripts": {
-    "test": "mocha --timeout 120000 tests/**/*.js"
+    "test": "npm run test:phase2",
+    "test:v1": "mocha --timeout 120000 tests/index_core.js",
+    "test:phase2": "mocha --timeout 240000 tests/phase2_retail_router.js"
   },
   "dependencies": {
     "@anchor-lang/core": "1.1.2",
