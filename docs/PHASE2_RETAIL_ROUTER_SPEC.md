@@ -74,12 +74,13 @@ Required behavior:
 1. Validate the deadline before any CPI.
 2. Validate that each route uses an allowlisted adapter/program and the intended input/output mint pair.
 3. Cap each leg's USDC spend at its committed maximum.
-4. Enforce each leg's minimum constituent output using post-CPI token-balance deltas, not untrusted return data alone.
-5. Reject fee-on-transfer, transfer-hook, Token-2022, or other extension behavior unless explicitly supported, threat-modeled, and tested. Initial scope should use the legacy SPL Token program.
-6. Calculate the exact V1-required basket from fresh accounts in the same transaction.
-7. CPI to `mint_in_kind` only after all three legs satisfy constraints.
-8. Confirm the user's INDEX balance delta is at least `min_index_out`.
-9. Leave no user-owned value stranded in router custody. Return defined residuals in the same transaction or use a narrowly scoped, user-attributed claim design with tests. Prefer same-transaction returns.
+4. Transfer each exact USDC leg budget from the user inside the router; do not forward the user signer or user USDC account to an adapter.
+5. Authenticate every adapter CPI with a router PDA signer, and enforce each leg's minimum constituent output using post-CPI token-balance deltas, not untrusted return data alone.
+6. Reject fee-on-transfer, transfer-hook, Token-2022, or other extension behavior unless explicitly supported, threat-modeled, and tested. Initial scope should use the legacy SPL Token program.
+7. Calculate the exact V1-required basket from fresh accounts in the same transaction.
+8. CPI to `mint_in_kind` only after all three legs satisfy constraints.
+9. Confirm the user's INDEX balance delta is at least `min_index_out`.
+10. Leave no user-owned value stranded in router custody. Return defined residuals in the same transaction or use a narrowly scoped, user-attributed claim design with tests. Prefer same-transaction returns.
 
 An administrator may pause new retail mints. Pause authority must not create a withdrawal or mint capability and must not affect V1 in-kind redemption.
 
@@ -116,7 +117,7 @@ Track accounted successful retail contributions separately from raw token-accoun
 
 ## 8. Configuration and authority
 
-Initialization must bind, at minimum:
+Initialization must be signed by the administrator already bound in the canonical V1 config and must bind, at minimum:
 
 - canonical legacy SPL USDC mint and expected decimals;
 - verified V1 core program ID and V1 config PDA;

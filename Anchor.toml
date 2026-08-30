@@ -22,6 +22,9 @@ wallet = "~/.config/solana/id.json"
 [test.validator]
 rpc_port = 18901
 
+[test]
+startup_wait = 15000
+
 [scripts]
 simulate = "python3 tools/simulate.py"
 test = "npm run test:phase2"

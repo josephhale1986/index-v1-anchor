@@ -10,6 +10,9 @@ pub const MODE_EXCESSIVE_INPUT: u8 = 2;
 pub const MODE_NO_OUTPUT: u8 = 3;
 pub const MODE_TRANSFER_THEN_ERROR: u8 = 4;
 pub const MODE_MALICIOUS_RETURN_DATA: u8 = 5;
+pub const MODE_ABOVE_QUOTED_OUTPUT: u8 = 6;
+
+const RETAIL_ROUTER_PROGRAM_ID: Pubkey = pubkey!("6Jj9Z2madU27MEi3rxt9kbHWLnmk66u6rkQwqpR3nhgU");
 
 #[program]
 pub mod mock_adapter {
@@ -26,19 +29,24 @@ pub mod mock_adapter {
         require!(input_amount > 0, MockAdapterError::ZeroAmount);
         require!(quoted_output > 0, MockAdapterError::ZeroAmount);
 
-        let actual_input = if mode == MODE_EXCESSIVE_INPUT {
-            input_amount
-                .checked_add(1)
-                .ok_or(MockAdapterError::MathOverflow)?
-        } else {
-            input_amount
-        };
+        let (expected_router_authority, _) =
+            Pubkey::find_program_address(&[b"router-config"], &RETAIL_ROUTER_PROGRAM_ID);
+        require_keys_eq!(
+            ctx.accounts.router_authority.key(),
+            expected_router_authority,
+            MockAdapterError::UnauthorizedRouter
+        );
 
-        transfer_user_input(&ctx, actual_input)?;
+        if mode == MODE_EXCESSIVE_INPUT {
+            return err!(MockAdapterError::ForcedFailure);
+        }
 
         let actual_output = match mode {
             MODE_BELOW_QUOTED_OUTPUT => quoted_output.saturating_sub(1),
             MODE_NO_OUTPUT => 0,
+            MODE_ABOVE_QUOTED_OUTPUT => quoted_output
+                .checked_add(1)
+                .ok_or(MockAdapterError::MathOverflow)?,
             _ => quoted_output,
         };
         if actual_output > 0 {
@@ -60,19 +68,12 @@ pub mod mock_adapter {
 
 #[derive(Accounts)]
 pub struct ExecuteSwap<'info> {
-    pub user: Signer<'info>,
+    /// Router-config PDA signer proves this call came through the retail router.
+    pub router_authority: Signer<'info>,
 
     #[account(
         mut,
-        token::mint = usdc_mint,
-        token::authority = user,
-        constraint = user_usdc.key() != pool_usdc.key() @ MockAdapterError::AliasedAccount,
-    )]
-    pub user_usdc: Box<Account<'info, TokenAccount>>,
-    #[account(
-        mut,
         token::mint = output_mint,
-        token::authority = user,
         constraint = user_output.key() != pool_output.key() @ MockAdapterError::AliasedAccount,
     )]
     pub user_output: Box<Account<'info, TokenAccount>>,
@@ -89,20 +90,6 @@ pub struct ExecuteSwap<'info> {
     pub usdc_mint: Box<Account<'info, Mint>>,
     pub output_mint: Box<Account<'info, Mint>>,
     pub token_program: Program<'info, Token>,
-}
-
-fn transfer_user_input(ctx: &Context<ExecuteSwap>, amount: u64) -> Result<()> {
-    let accounts = TransferChecked {
-        from: ctx.accounts.user_usdc.to_account_info(),
-        mint: ctx.accounts.usdc_mint.to_account_info(),
-        to: ctx.accounts.pool_usdc.to_account_info(),
-        authority: ctx.accounts.user.to_account_info(),
-    };
-    token::transfer_checked(
-        CpiContext::new(ctx.accounts.token_program.key(), accounts),
-        amount,
-        ctx.accounts.usdc_mint.decimals,
-    )
 }
 
 fn transfer_pool_output(ctx: &Context<ExecuteSwap>, amount: u64) -> Result<()> {
@@ -132,4 +119,6 @@ pub enum MockAdapterError {
     ForcedFailure,
     #[msg("Mutable token accounts must not alias")]
     AliasedAccount,
+    #[msg("Swap call was not authenticated by the retail-router PDA")]
+    UnauthorizedRouter,
 }

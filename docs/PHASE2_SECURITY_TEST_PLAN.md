@@ -21,7 +21,7 @@ All Critical and High cases must pass on an isolated local validator. A skipped,
 | R-11 | Critical | Threshold crossing attempts automatic Meteora/LP action | No such instruction or CPI exists |
 | R-12 | Critical | Router/admin attempts to move V1 backing | No authority or exposed path exists |
 | R-13 | Critical | Account aliasing duplicates USDC, reserve, temp, vault, or destination accounts | Rejected or proven harmless by explicit constraints/tests |
-| R-14 | Critical | Token authority/signer seeds are substituted | CPI/constraint failure; no value or authority loss |
+| R-14 | Critical | Token authority/signer seeds are substituted, or adapter receives user signer privileges | CPI/constraint failure; adapter receives only authenticated router-PDA signer privileges; no value or authority loss |
 | R-15 | Critical | A failed retail mint changes INDEX supply or any V1 vault | No state change |
 | R-16 | High | Exact 50/25/20/5 allocation on divisible input | Exact expected base-unit accounting |
 | R-17 | High | Gross amount creates integer remainders | Documented deterministic rule; value conserved |
@@ -45,7 +45,7 @@ All Critical and High cases must pass on an isolated local validator. A skipped,
 | R-35 | High | Residual USDC or constituents after successful execution | Returned/accounted exactly; nothing becomes unowned router dust |
 | R-36 | Medium | Zero gross input, zero min output, or zero constituent output | Explicit failure |
 | R-37 | Medium | USDC mint has wrong decimals | Initialization/execution fails |
-| R-38 | Medium | Unauthorized pause/config change | Fails |
+| R-38 | Medium | Unauthorized initialization, pause, or config change | Fails; singleton initialization is restricted to the V1 administrator |
 | R-39 | Medium | Authorized pause/config change | Exact intended field changes; event matches state |
 | R-40 | Medium | Retail event reconciliation | Event values equal token balance and supply deltas |
 | R-41 | Medium | Two users transact sequentially and in reordered transactions | No balance/accounting attribution leak |

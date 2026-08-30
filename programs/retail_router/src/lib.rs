@@ -1,7 +1,7 @@
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::{
     instruction::{AccountMeta, Instruction},
-    program::invoke,
+    program::invoke_signed,
 };
 use anchor_spl::token::{self, Mint, Token, TokenAccount, TransferChecked};
 
@@ -179,7 +179,16 @@ fn process_retail_mint(mut ctx: Context<RetailMint>, args: Box<RetailMintArgs>) 
     emit!(RetailMintCompleted {
         user: ctx.accounts.user.key(),
         gross_usdc: args.gross_usdc,
+        jitosol_usdc_spent: jitosol_spent,
+        https_usdc_spent: https_spent,
+        hail_usdc_spent: hail_spent,
         liquidity_fund_contribution: allocation.liquidity_fund,
+        jitosol_acquired: jitosol_received,
+        https_acquired: https_received,
+        hail_acquired: hail_received,
+        jitosol_deposited: v1_result.required[0],
+        https_deposited: v1_result.required[1],
+        hail_deposited: v1_result.required[2],
         index_received: v1_result.index_received,
         accounted_undeployed_usdc: new_accounted,
         eligible_batches: new_eligible,
@@ -189,6 +198,7 @@ fn process_retail_mint(mut ctx: Context<RetailMint>, args: Box<RetailMintArgs>) 
 
 struct V1MintResult {
     index_received: u64,
+    required: [u64; 3],
 }
 
 #[inline(never)]
@@ -278,7 +288,10 @@ fn execute_v1_mint(
         index_received == requested_index_amount,
         RouterError::UnexpectedIndexDelta
     );
-    Ok(V1MintResult { index_received })
+    Ok(V1MintResult {
+        index_received,
+        required,
+    })
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Debug)]
@@ -534,6 +547,7 @@ fn execute_jitosol_leg(
     mode: u8,
 ) -> Result<(u64, u64)> {
     execute_leg(
+        &ctx.accounts.config,
         &ctx.accounts.adapter_program,
         &ctx.accounts.user,
         &mut ctx.accounts.user_usdc,
@@ -558,6 +572,7 @@ fn execute_https_leg(
     mode: u8,
 ) -> Result<(u64, u64)> {
     execute_leg(
+        &ctx.accounts.config,
         &ctx.accounts.adapter_program,
         &ctx.accounts.user,
         &mut ctx.accounts.user_usdc,
@@ -582,6 +597,7 @@ fn execute_hail_leg(
     mode: u8,
 ) -> Result<(u64, u64)> {
     execute_leg(
+        &ctx.accounts.config,
         &ctx.accounts.adapter_program,
         &ctx.accounts.user,
         &mut ctx.accounts.user_usdc,
@@ -601,6 +617,7 @@ fn execute_hail_leg(
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn execute_leg<'info>(
+    config: &Account<'info, RouterConfig>,
     adapter_program: &UncheckedAccount<'info>,
     user: &Signer<'info>,
     user_usdc: &mut Account<'info, TokenAccount>,
@@ -617,6 +634,19 @@ fn execute_leg<'info>(
 ) -> Result<(u64, u64)> {
     let usdc_before = user_usdc.amount;
     let output_before = user_output.amount;
+
+    // The router performs the only user-authorized transfer itself. The adapter
+    // never receives the user signer or the user's USDC account, so even a
+    // compromised adapter cannot retain a delegate or alter user account authority.
+    transfer_leg_input(
+        user,
+        user_usdc,
+        pool_usdc,
+        usdc_mint,
+        token_program,
+        input_amount,
+    )?;
+
     let mut data = ADAPTER_EXECUTE_SWAP_DISCRIMINATOR.to_vec();
     AdapterInstructionArgs {
         input_amount,
@@ -627,8 +657,7 @@ fn execute_leg<'info>(
     let instruction = Instruction {
         program_id: adapter_program.key(),
         accounts: vec![
-            AccountMeta::new_readonly(user.key(), true),
-            AccountMeta::new(user_usdc.key(), false),
+            AccountMeta::new_readonly(config.key(), true),
             AccountMeta::new(user_output.key(), false),
             AccountMeta::new(pool_usdc.key(), false),
             AccountMeta::new(pool_output.key(), false),
@@ -639,11 +668,12 @@ fn execute_leg<'info>(
         ],
         data,
     };
-    invoke(
+    let bump_seed = [config.config_bump];
+    let signer_seeds: &[&[&[u8]]] = &[&[b"router-config", &bump_seed]];
+    invoke_signed(
         &instruction,
         &[
-            user.to_account_info(),
-            user_usdc.to_account_info(),
+            config.to_account_info(),
             user_output.to_account_info(),
             pool_usdc.to_account_info(),
             pool_output.to_account_info(),
@@ -653,6 +683,7 @@ fn execute_leg<'info>(
             token_program.to_account_info(),
             adapter_program.to_account_info(),
         ],
+        signer_seeds,
     )?;
     user_usdc.reload()?;
     user_output.reload()?;
@@ -664,6 +695,29 @@ fn execute_leg<'info>(
         .checked_sub(output_before)
         .ok_or(RouterError::InvalidBalanceDelta)?;
     Ok((spent, received))
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn transfer_leg_input<'info>(
+    user: &Signer<'info>,
+    user_usdc: &Account<'info, TokenAccount>,
+    pool_usdc: &UncheckedAccount<'info>,
+    usdc_mint: &Account<'info, Mint>,
+    token_program: &Program<'info, Token>,
+    amount: u64,
+) -> Result<()> {
+    let accounts = TransferChecked {
+        from: user_usdc.to_account_info(),
+        mint: usdc_mint.to_account_info(),
+        to: pool_usdc.to_account_info(),
+        authority: user.to_account_info(),
+    };
+    token::transfer_checked(
+        CpiContext::new(token_program.key(), accounts),
+        amount,
+        usdc_mint.decimals,
+    )
 }
 
 #[inline(never)]
@@ -745,6 +799,14 @@ fn validate_v1_bindings(ctx: &Context<InitializeRouter>) -> Result<()> {
     let (expected_config, _) = Pubkey::find_program_address(&[b"config"], &program);
     let (expected_index_mint, _) = Pubkey::find_program_address(&[b"index-mint"], &program);
     let config_key = ctx.accounts.v1_config.key();
+
+    // The singleton router cannot be captured by a first caller after deployment.
+    // Only the already-bound V1 administrator may select the USDC mint and adapter.
+    require_keys_eq!(
+        ctx.accounts.admin.key(),
+        ctx.accounts.v1_config.admin,
+        RouterError::UnauthorizedInitializer
+    );
     let (expected_jitosol_vault, _) =
         Pubkey::find_program_address(&[b"vault-jitosol", config_key.as_ref()], &program);
     let (expected_https_vault, _) =
@@ -845,7 +907,16 @@ pub struct LiquidityEligibilityChanged {
 pub struct RetailMintCompleted {
     pub user: Pubkey,
     pub gross_usdc: u64,
+    pub jitosol_usdc_spent: u64,
+    pub https_usdc_spent: u64,
+    pub hail_usdc_spent: u64,
     pub liquidity_fund_contribution: u64,
+    pub jitosol_acquired: u64,
+    pub https_acquired: u64,
+    pub hail_acquired: u64,
+    pub jitosol_deposited: u64,
+    pub https_deposited: u64,
+    pub hail_deposited: u64,
     pub index_received: u64,
     pub accounted_undeployed_usdc: u64,
     pub eligible_batches: u64,
@@ -865,6 +936,8 @@ pub enum RouterError {
     ExpiredDeadline,
     #[msg("USDC mint must use six decimals")]
     InvalidUsdcDecimals,
+    #[msg("Only the V1 administrator may initialize the retail router")]
+    UnauthorizedInitializer,
     #[msg("V1 account binding is invalid")]
     InvalidV1Binding,
     #[msg("Retail account does not match the immutable router configuration")]

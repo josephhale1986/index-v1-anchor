@@ -10,7 +10,7 @@ const {
   TOKEN_PROGRAM_ID,
   TOKEN_2022_PROGRAM_ID,
 } = require("@solana/spl-token");
-const { Keypair, PublicKey, SystemProgram, SYSVAR_RENT_PUBKEY } = require("@solana/web3.js");
+const { Keypair, PublicKey, SystemProgram, SYSVAR_RENT_PUBKEY, Transaction } = require("@solana/web3.js");
 
 const BN = anchor.BN;
 const bn = (value) => new BN(value.toString());
@@ -35,7 +35,25 @@ describe("INDEX Phase 2 retail-router local-validator security suite", function 
   const [poolAuthority] = PublicKey.findProgramAddressSync([Buffer.from("pool-authority")], adapter.programId);
 
   async function tokenAmount(address) { return (await getAccount(connection, address)).amount; }
+  async function tokenSecurity(address) {
+    const account = await getAccount(connection, address);
+    return {
+      owner: account.owner.toBase58(),
+      delegate: account.delegate?.toBase58() ?? null,
+      delegatedAmount: account.delegatedAmount.toString(),
+      closeAuthority: account.closeAuthority?.toBase58() ?? null,
+      isFrozen: account.isFrozen,
+    };
+  }
   async function indexSupply() { return (await getMint(connection, indexMint)).supply; }
+  async function fundSigner(keypair, lamports = 20_000_000) {
+    const transaction = new Transaction().add(SystemProgram.transfer({
+      fromPubkey: payer.publicKey,
+      toPubkey: keypair.publicKey,
+      lamports,
+    }));
+    await provider.sendAndConfirm(transaction, []);
+  }
   async function newUser(usdcAmount = 2_000_000_000n) {
     const keypair = Keypair.generate();
     const user = { keypair };
@@ -104,6 +122,7 @@ describe("INDEX Phase 2 retail-router local-validator security suite", function 
       vaultJitosol, vaultHttps, vaultHail, state.poolJitosolUsdc, state.poolJitosolOutput,
       state.poolHttpsUsdc, state.poolHttpsOutput, state.poolHailUsdc, state.poolHailOutput];
     return { tokens: await Promise.all(addresses.map(async (a) => (await tokenAmount(a)).toString())),
+      tokenSecurity: await Promise.all(addresses.slice(0, 5).map(tokenSecurity)),
       supply: (await indexSupply()).toString(), accounted: cfg.accountedUndeployedUsdc.toString(),
       eligible: cfg.eligibleBatches.toString(), paused: cfg.paused };
   }
@@ -172,6 +191,7 @@ describe("INDEX Phase 2 retail-router local-validator security suite", function 
     await core.methods.finalizeGenesis().accounts({ admin: payer.publicKey, config: v1Config, indexMint }).rpc();
     state.user = await newUser();
     state.second = await newUser();
+    await fundSigner(state.user.keypair);
     state.adminUsdc = await createAccount(connection, payer, state.usdcMint, payer.publicKey);
     await mintTo(connection, payer, state.usdcMint, state.adminUsdc, payer, 2_000_000_000n);
   });
@@ -182,6 +202,17 @@ describe("INDEX Phase 2 retail-router local-validator security suite", function 
     catch (_) { failed = true; }
     expect(failed).to.equal(true);
     expect(await connection.getAccountInfo(routerConfig)).to.equal(null);
+  });
+
+  it("R-02 rejects permissionless singleton initialization by a non-V1 admin", async function () {
+    let failed = false;
+    try {
+      await router.methods.initializeRouter().accounts(initRouterAccounts({ admin: state.user.keypair.publicKey }))
+        .signers([state.user.keypair]).rpc();
+    } catch (_) { failed = true; }
+    expect(failed).to.equal(true);
+    expect(await connection.getAccountInfo(routerConfig)).to.equal(null);
+    expect(await connection.getAccountInfo(reserveUsdc)).to.equal(null);
   });
 
   it("R-02/R-03/R-07/R-09/R-14 initializes immutable V1 and adapter bindings", async function () {
@@ -196,10 +227,33 @@ describe("INDEX Phase 2 retail-router local-validator security suite", function 
     const names = router.idl.instructions.map((i) => i.name).sort();
     expect(names).to.deep.equal(["initializeRouter", "retailMint", "setRetailPaused"]);
     expect(JSON.stringify(router.idl).toLowerCase()).to.not.include("meteora");
+    const executeSwap = adapter.idl.instructions.find((instruction) => instruction.name === "executeSwap");
+    expect(executeSwap.accounts.filter((account) => account.signer).map((account) => account.name))
+      .to.deep.equal(["routerAuthority"]);
+    expect(executeSwap.accounts.map((account) => account.name)).to.not.include("userUsdc");
+  });
+
+  it("R-07/R-14 rejects a direct adapter call without the router PDA signer", async function () {
+    await expectAtomicFailure(
+      () => adapter.methods.executeSwap(bn(50_000_000), bn(50_000_000), 0).accounts({
+        routerAuthority: state.user.keypair.publicKey,
+        userOutput: state.user.jitosol,
+        poolUsdc: state.poolJitosolUsdc,
+        poolOutput: state.poolJitosolOutput,
+        poolAuthority,
+        usdcMint: state.usdcMint,
+        outputMint: state.jitosolMint,
+        tokenProgram: TOKEN_PROGRAM_ID,
+      }).signers([state.user.keypair]).rpc(),
+      "direct unauthenticated adapter call",
+    );
   });
 
   it("R-16/R-17/R-18 performs exact allocation and conserves a successful mint", async function () {
     const before = await snapshot();
+    const authorityBefore = await Promise.all(
+      [state.user.usdc, state.user.jitosol, state.user.https, state.user.hail].map(tokenSecurity),
+    );
     const signature = await retailMint();
     const after = await snapshot();
     expect(BigInt(before.tokens[0]) - BigInt(after.tokens[0])).to.equal(100_000_000n);
@@ -214,7 +268,19 @@ describe("INDEX Phase 2 retail-router local-validator security suite", function 
     expect(event.data.grossUsdc.toString()).to.equal("100000000");
     expect(event.data.indexReceived.toString()).to.equal("100000000");
     expect(event.data.liquidityFundContribution.toString()).to.equal("5000000");
+    expect(event.data.jitosolUsdcSpent.toString()).to.equal("50000000");
+    expect(event.data.httpsUsdcSpent.toString()).to.equal("25000000");
+    expect(event.data.hailUsdcSpent.toString()).to.equal("20000000");
+    expect(event.data.jitosolAcquired.toString()).to.equal("50000000");
+    expect(event.data.httpsAcquired.toString()).to.equal("25000000");
+    expect(event.data.hailAcquired.toString()).to.equal("20000000");
+    expect(event.data.jitosolDeposited.toString()).to.equal("50000000");
+    expect(event.data.httpsDeposited.toString()).to.equal("25000000");
+    expect(event.data.hailDeposited.toString()).to.equal("20000000");
     expect(event.data.accountedUndeployedUsdc.toString()).to.equal(after.accounted);
+    expect(await Promise.all(
+      [state.user.usdc, state.user.jitosol, state.user.https, state.user.hail].map(tokenSecurity),
+    )).to.deep.equal(authorityBefore);
   });
 
   it("R-04/R-08/R-15/R-20/R-21 rejects absent and below-minimum legs with full rollback", async function () {
@@ -223,8 +289,16 @@ describe("INDEX Phase 2 retail-router local-validator security suite", function 
   });
 
   it("R-19 rejects every excessive leg input with full rollback", async function () {
-    for (const leg of ["jitosolMode", "httpsMode", "hailMode"]) {
-      await expectAtomicFailure(() => retailMint(state.user, args(100_000_000n, { [leg]: 2 })), `excess ${leg}`);
+    const x = allocation(100_000_000n);
+    for (const [leg, maximum] of [
+      ["maxJitosolUsdc", x.j - 1n],
+      ["maxHttpsUsdc", x.h - 1n],
+      ["maxHailUsdc", x.a - 1n],
+    ]) {
+      await expectAtomicFailure(
+        () => retailMint(state.user, args(100_000_000n, { [leg]: bn(maximum) })),
+        `excess ${leg}`,
+      );
     }
   });
 
@@ -330,6 +404,22 @@ describe("INDEX Phase 2 retail-router local-validator security suite", function 
 
   it("R-08 malicious return data is ignored in favor of verified deltas", async function () {
     await retailMint(state.user, await freshArgs({ jitosolMode: 5, httpsMode: 5, hailMode: 5 }));
+  });
+
+  it("R-35/R-40 leaves adapter overfill residuals with the user and reports exact flows", async function () {
+    const before = await snapshot();
+    const signature = await retailMint(
+      state.user,
+      await freshArgs({ jitosolMode: 6, httpsMode: 6, hailMode: 6 }),
+    );
+    const after = await snapshot();
+    expect(BigInt(after.tokens[1]) - BigInt(before.tokens[1])).to.equal(1n);
+    expect(BigInt(after.tokens[2]) - BigInt(before.tokens[2])).to.equal(1n);
+    expect(BigInt(after.tokens[3]) - BigInt(before.tokens[3])).to.equal(1n);
+    const event = await parseEvent(signature, "retailMintCompleted");
+    expect(event.data.jitosolAcquired.sub(event.data.jitosolDeposited).toString()).to.equal("1");
+    expect(event.data.httpsAcquired.sub(event.data.httpsDeposited).toString()).to.equal("1");
+    expect(event.data.hailAcquired.sub(event.data.hailDeposited).toString()).to.equal("1");
   });
 
   it("R-26 checked arithmetic/IDL use u64 and no floating-point route fields", function () {
